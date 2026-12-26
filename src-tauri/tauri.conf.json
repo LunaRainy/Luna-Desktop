@@ -1,0 +1,28 @@
+{
+  "productName": "Luna Desktop",
+  "version": "0.1.0",
+  "identifier": "io.github.lunarainy.luna-desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Luna Desktop",
+        "width": 1200,
+        "height": 776,
+        "minWidth": 820,
+        "minHeight": 570,
+        "decorations": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.ico", "icons/icon.png"] }
+}
