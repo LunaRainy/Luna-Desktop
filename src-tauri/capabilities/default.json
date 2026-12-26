@@ -1,6 +1,6 @@
 {
   "identifier": "desktop",
-  "windows": ["main"],
+  "windows": ["main", "palette"],
   "permissions": [
     "core:default",
     "dialog:allow-open",

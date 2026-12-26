@@ -31,17 +31,25 @@ import {
   PanelLeft,
   Monitor,
   Clock3,
-  Copy,
+  Download,
+  Image,
+  Files,
+  ChevronDown,
+  HardDrive,
+  PanelRight,
   Scissors,
 } from "lucide-react";
 import "./style.css";
+import "./workbench.css";
+import { useHistory } from "./Clipboard";
+import { Ocr } from "./Ocr";
 
 const desktop = isTauri();
 const nav = [
   ["工作台", House],
   ["剪贴板", Clipboard],
   ["词典", Languages],
-  ["截图工具", Scan],
+  ["截图识别", Scan],
   ["文件搜索", Search],
   ["知识库", Layers],
   ["应用启动器", LayoutGrid],
@@ -49,7 +57,7 @@ const nav = [
   ["设置", Settings],
 ] as const;
 const tools = [
-  ["截图工具", Scan, "A", 3],
+  ["截图识别", Scan, "A", 3],
   ["离线词典", Languages, "Q", 2],
   ["剪贴板", Clipboard, "V", 1],
   ["新建笔记", Pencil, "N", 9],
@@ -133,6 +141,158 @@ function age(t: number, now: number) {
         ? Math.floor(m / 60) + " 小时前"
         : Math.floor(m / 1440) + " 天前";
 }
+const folders = [
+  ["桌面", Monitor],
+  ["文档", FileText],
+  ["下载", Download],
+  ["图片", Image],
+] as const;
+const popup = desktop && getCurrentWindow().label === "palette";
+const send = (target: string) => invoke("dispatch", { target });
+function Palette() {
+  const [items, load] = useState(initial),
+    [q, search] = useState(""),
+    [i, select] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const [programs, setPrograms] = useState<string[]>([]);
+  useEffect(() => {
+    invoke<string[]>("start_menu")
+      .then(setPrograms)
+      .catch(() => setPrograms([]));
+  }, []);
+
+  const trimmed = q.trim().toLowerCase();
+  const scope = trimmed.match(/^(apps|files|notes|cmd):/)?.[1];
+  const term = scope ? trimmed.slice(scope.length + 1).trim() : trimmed;
+  const categories: Record<string, string> = {
+    apps: "应用",
+    files: "文件",
+    notes: "笔记",
+    cmd: "命令",
+  };
+  const results = [
+    ...items.map((item) => ({
+      label: item.name,
+      id: (item.type === "笔记" ? "note:" : "external:") + item.id,
+      detail: item.type,
+      Icon: icons[item.id] || FileText,
+      body: item.body,
+    })),
+    ...(term || scope === "apps"
+      ? programs.map((label, index) => ({
+          label,
+          Icon: LayoutGrid,
+          id: "program:" + index,
+          detail: "应用",
+          body: "",
+        }))
+      : []),
+    ...[...nav, ["新建笔记", Pencil] as const].map(([label, Icon], p) => ({
+      label,
+      Icon,
+      id: "page:" + p,
+      detail: "命令",
+      body: "",
+    })),
+  ]
+    .filter(
+      (x) =>
+        (!scope || x.detail === categories[scope]) &&
+        (x.label + " " + (x.body || "")).toLowerCase().includes(term),
+    )
+    .sort(
+      (a, b) =>
+        Number(b.label.toLowerCase().startsWith(term)) -
+        Number(a.label.toLowerCase().startsWith(term)),
+    );
+  useEffect(() => {
+    function reset() {
+      load(initial());
+      search("");
+      select(0);
+      requestAnimationFrame(() => {
+        input.current?.focus();
+        document.querySelector(".choices")?.scrollTo(0, 0);
+      });
+    }
+    const sub = listen("search", reset);
+    window.addEventListener("focus", reset);
+    return () => {
+      sub.then((f) => f());
+      window.removeEventListener("focus", reset);
+    };
+  }, []);
+  useEffect(() => {
+    document
+      .querySelector(".choices .active")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [i, q]);
+  const hide = () => getCurrentWindow().hide();
+  return (
+    <div
+      className="palette"
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return;
+        if (e.key === "Escape") hide();
+        if (!results.length) return;
+        if (e.key === "Enter" && e.target === input.current)
+          if (results[i]) send(results[i].id);
+        if (["ArrowUp", "ArrowDown"].includes(e.key)) {
+          e.preventDefault();
+          select(
+            (i + results.length + (e.key === "ArrowDown" ? 1 : -1)) %
+              results.length,
+          );
+        }
+      }}
+    >
+      <div className="search" data-tauri-drag-region>
+        <img src="/luna.svg" width="29" />
+        <input
+          ref={input}
+          autoFocus
+          placeholder="搜索应用、文件、笔记或命令"
+          value={q}
+          onChange={(e) => {
+            search(e.target.value);
+            select(0);
+          }}
+        />
+        <button onClick={hide}>Esc</button>
+      </div>
+      <div className="scopes">
+        {Object.entries({ all: "全部", ...categories }).map(([k, label]) => (
+          <button
+            key={k}
+            className={(scope || "all") === k ? "active" : ""}
+            onClick={() => {
+              search((k === "all" ? "" : k + ": ") + term);
+              select(0);
+              input.current?.focus();
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="choices">
+        {results.map(({ label, Icon, id, detail }, n) => (
+          <button
+            key={id}
+            className={"row " + (n === i ? "active" : "")}
+            onClick={() => send(id)}
+          >
+            <Icon />
+            <span>{label}</span>
+            <small>{detail}</small>
+          </button>
+        ))}
+        {!results.length && <p className="empty">未找到匹配项</p>}
+      </div>
+      <footer>↑ ↓　选择　　 ↵　打开　　 Esc　关闭</footer>
+    </div>
+  );
+}
 function App() {
   const [items, setItems] = useState(initial),
     [page, setPage] = useState(0),
@@ -140,14 +300,33 @@ function App() {
     [filter, setFilter] = useState("全部"),
     [current, setCurrent] = useState<Item>(),
     [preview, setPreview] = useState(false),
-    [clips, setClips] = useState<string[]>([]),
+    [side, setSide] = useState(localStorage.getItem("side") !== "off"),
+    [picked, pick] = useState("help"),
+    [showFolders, toggleFolders] = useState(true),
     [word, setWord] = useState(""),
     [msg, setMsg] = useState(""),
     [now, setNow] = useState(Date.now),
-    [hot, setHot] = useState(false),
+    [hot, setHot] = useState(""),
     [collapsed, collapse] = useState(false),
     [index, select] = useState(0),
     [privateMode, privacy] = useState(localStorage.getItem("private") === "1");
+  const history = useHistory(setMsg);
+  const selected = items.find((i) => i.id === picked) || items[0];
+  const openFolder = (id: string) =>
+    invoke("folder", { id }).catch(() => setMsg("文件夹不可用"));
+  const dispatch = useRef((target: string) => {});
+  dispatch.current = (target) => {
+    const [mode, id] = target.split(":");
+    if (mode === "program")
+      invoke("start_program", { index: Number(id) }).catch(() =>
+        setMsg("快捷方式已失效，请重启 Luna 刷新"),
+      );
+    else if (mode === "page") go(Number(id));
+    else {
+      const item = items.find((i) => i.id === id);
+      if (item) run(item);
+    }
+  };
   const search = useRef<HTMLInputElement>(null);
   const date = new Date(now),
     hour = date.getHours();
@@ -177,12 +356,15 @@ function App() {
     if (p === 10) requestAnimationFrame(() => search.current?.focus());
   }
   function focusSearch() {
-    go(10);
+    if (desktop) invoke("open_search").catch(() => go(10));
+    else go(10);
   }
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 15000);
-    if (desktop) invoke<boolean>("hotkey").then(setHot);
-    const sub = desktop ? listen("search", focusSearch) : null;
+    if (desktop) invoke<string>("hotkey").then(setHot);
+    const sub = desktop
+      ? listen<string>("dispatch", (e) => dispatch.current(e.payload))
+      : null;
     function keys(e: KeyboardEvent) {
       if (e.isComposing) return;
       if (e.ctrlKey && e.key.toLowerCase() === "k") {
@@ -244,20 +426,6 @@ function App() {
         ...items,
       ]);
   }
-  async function clip(text?: string) {
-    try {
-      if (text !== undefined) {
-        await navigator.clipboard.writeText(text);
-        setMsg("已复制");
-        return;
-      }
-      const value = await navigator.clipboard.readText();
-      if (!value.trim()) return setMsg("剪贴板中没有文本");
-      setClips([value, ...clips.filter((c) => c !== value)].slice(0, 30));
-    } catch {
-      setMsg("无法访问剪贴板，请检查权限");
-    }
-  }
   const q = query.trim().toLowerCase();
   const list = items
     .filter((i) =>
@@ -300,10 +468,10 @@ function App() {
         }
         value={query}
         onFocus={() => {
-          if (!page) setPage(10);
+          if (!page) focusSearch();
         }}
         onChange={(e) => {
-          if (page === 0) setPage(10);
+          if (page === 0) focusSearch();
           setQuery(e.target.value);
           select(0);
         }}
@@ -325,7 +493,7 @@ function App() {
       {page === 10 ? (
         <button onClick={() => go(0)}>Esc</button>
       ) : (
-        <kbd>{hot ? "Alt　Space" : "Ctrl　K"}</kbd>
+        <kbd>{hot || "Ctrl K"}</kbd>
       )}
     </div>
   );
@@ -372,26 +540,71 @@ function App() {
       setCurrent(next);
   }
   return (
-    <div className={"shell " + (collapsed ? "mini" : "")}>
+    <div
+      className={
+        "shell " + (collapsed ? "mini " : "") + (!page && side ? "split" : "")
+      }
+    >
       <aside>
         <div className="brand" data-tauri-drag-region>
           <img src="/luna.svg" />
           <strong>Luna Desktop</strong>
         </div>
         {nav.map(([label, Icon], p) => (
-          <button
-            key={p}
-            title={label}
-            className={
-              (page === p || (p === 5 && page === 9) || (p === 0 && page === 10)
-                ? "chosen "
-                : "") + (p === 8 ? "bottom" : "")
-            }
-            onClick={() => go(p)}
-          >
-            <Icon />
-            <span>{label}</span>
-          </button>
+          <div className={"nav n" + p} key={p}>
+            {p === 1 && (
+              <>
+                <button title="全局搜索" onClick={focusSearch}>
+                  <Search />
+                  <span>全局搜索</span>
+                  <kbd>
+                    {hot === "Alt+Shift+Space"
+                      ? "⇧ Alt Space"
+                      : hot || "Ctrl K"}
+                  </kbd>
+                </button>
+                <h4>
+                  <LayoutGrid />
+                  常用工具
+                </h4>
+              </>
+            )}
+            {p === 8 && (
+              <div className="folderlinks">
+                <button onClick={() => toggleFolders(!showFolders)}>
+                  <Folder />
+                  <span>文件夹</span>
+                  <ChevronDown />
+                </button>
+                {showFolders &&
+                  folders.map(([name], n) => (
+                    <button
+                      className={"smallfolder col" + n}
+                      key={name}
+                      onClick={() => openFolder(name)}
+                    >
+                      <Folder fill="currentColor" />
+                      <span>{name}</span>
+                    </button>
+                  ))}
+              </div>
+            )}
+            <button
+              key={p}
+              title={label}
+              className={
+                (page === p ||
+                (p === 5 && page === 9) ||
+                (p === 0 && page === 10)
+                  ? "chosen "
+                  : "") + (p === 8 ? "bottom" : "")
+              }
+              onClick={() => go(p)}
+            >
+              <Icon />
+              <span>{label}</span>
+            </button>
+          </div>
         ))}
       </aside>
       <main>
@@ -399,6 +612,17 @@ function App() {
           <button title="切换侧栏" onClick={() => collapse(!collapsed)}>
             <PanelLeft />
           </button>
+          {page === 0 && (
+            <button
+              title="切换预览栏"
+              onClick={() => {
+                localStorage.setItem("side", side ? "off" : "on");
+                setSide(!side);
+              }}
+            >
+              <PanelRight />
+            </button>
+          )}
           {desktop && (
             <>
               <button
@@ -422,10 +646,20 @@ function App() {
             </>
           )}
         </header>
-        <section key={page === 10 ? 0 : page}>
+        <section
+          className={page === 0 ? "home" : ""}
+          key={page === 10 ? 0 : page}
+        >
           {page === 0 || page === 10 ? (
             <>
               <div className="hero">
+                <strong>
+                  {date.toLocaleTimeString("zh-CN", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })}
+                </strong>
                 <h1>
                   {hour < 6
                     ? "夜深了"
@@ -466,35 +700,75 @@ function App() {
           )}
           {page === 0 && (
             <>
-              <h2>快捷工具</h2>
-              <div className="cards">
-                {tools.map(([name, Icon, k, p]) => (
-                  <button key={k} onClick={() => go(p)}>
-                    <b>
-                      <Icon />
-                    </b>
-                    {name}
-                    <kbd>Alt {k}</kbd>
-                  </button>
-                ))}
+              <div className="block">
+                <h2>
+                  <Pin />
+                  已固定
+                </h2>
+                <div className="tiles">
+                  {items
+                    .filter((i) => i.pin)
+                    .map((i) => (
+                      <button key={i.id} onClick={() => run(i)}>
+                        <b>
+                          <Pin />
+                        </b>
+                        <span>{i.name}</span>
+                      </button>
+                    ))}
+                  {tools.map(([name, Icon, k, p]) => (
+                    <button key={k} title={"Alt + " + k} onClick={() => go(p)}>
+                      <b>
+                        <Icon />
+                      </b>
+                      <span>{name}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <h2>{privateMode ? "已固定" : "最近使用"}</h2>
-              <div className="tabs">
-                {["全部", "文件", "笔记", "应用"].map((f) => (
-                  <button
-                    key={f}
-                    className={filter === f ? "on" : ""}
-                    onClick={() => setFilter(f)}
-                  >
-                    {f}
-                  </button>
-                ))}
+              <div className="block">
+                <h2>
+                  <HardDrive />
+                  系统文件夹
+                </h2>
+                <div className="tiles">
+                  {folders.map(([name, Icon], n) => (
+                    <button
+                      key={name}
+                      className={"col" + n}
+                      onClick={() => openFolder(name)}
+                    >
+                      <b>
+                        <Icon />
+                      </b>
+                      {name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="block recent">
+                <h2>
+                  <Clock3 />
+                  {privateMode ? "固定记录" : "最近使用"}
+                </h2>
+                <div className="tabs">
+                  {["全部", "文件", "笔记", "应用"].map((f) => (
+                    <button
+                      key={f}
+                      className={filter === f ? "on" : ""}
+                      onClick={() => setFilter(f)}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+                {rows.length ? rows : <p className="empty">暂无记录</p>}
               </div>
             </>
           )}
           {[4, 5, 6, 7].includes(page) && box}
           {page === 10 && <h2>搜索结果</h2>}
-          {[0, 4, 5, 6, 10].includes(page) && rows}
+          {[4, 5, 6, 10].includes(page) && rows}
           {[7, 10].includes(page) &&
             commands.map(({ name, Icon, p }, n) => (
               <button
@@ -510,7 +784,7 @@ function App() {
                 <ChevronRight />
               </button>
             ))}
-          {[0, 4, 5, 6, 7, 10].includes(page) &&
+          {[4, 5, 6, 7, 10].includes(page) &&
             !(page === 7
               ? commands.length
               : page === 10
@@ -570,23 +844,7 @@ function App() {
               )}
             </>
           )}
-          {page === 1 && (
-            <>
-              <p>手动收集文本，最多保留 30 条。仅本次运行有效。</p>
-              <div className="bar">
-                <button className="primary" onClick={() => clip()}>
-                  读取剪贴板
-                </button>
-                <button onClick={() => setClips([])}>清空列表</button>
-              </div>
-              {clips.map((c, n) => (
-                <button key={n} className="row" onClick={() => clip(c)}>
-                  <span>{c}</span>
-                  <Copy />
-                </button>
-              ))}
-            </>
-          )}
+          {page === 1 && history.view}
           {page === 2 && (
             <>
               <p>
@@ -612,15 +870,22 @@ function App() {
             </>
           )}
           {page === 3 && (
-            <>
-              <p>
-                打开 Windows
-                截图工具，截图后可在支持的版本中选择「文本操作」提取文字。
-              </p>
-              <button className="primary" onClick={() => run(apps[3])}>
-                打开截图工具
-              </button>
-            </>
+            <Ocr
+              copy={history.copy}
+              note={(body) => {
+                const item: Item = {
+                  id: crypto.randomUUID(),
+                  name: "截图摘录 " + date.toLocaleDateString("zh-CN"),
+                  type: "笔记",
+                  body,
+                  time: Date.now(),
+                };
+                if (put(item)) {
+                  go(9);
+                  setCurrent(item);
+                }
+              }}
+            />
           )}
           {page === 8 && (
             <>
@@ -635,20 +900,100 @@ function App() {
                 <span>{privateMode ? "已开启" : "已关闭"}</span>
               </button>
               <p>
-                搜索快捷键　{hot ? "Alt + Space（全局）" : "Ctrl + K（窗口内）"}
+                搜索快捷键　{hot ? hot + "（全局）" : "Ctrl + K（窗口内）"}
                 <br />
                 工具快捷键只在 Luna 窗口内生效。
                 <br />
                 关闭窗口将隐藏到托盘，右击托盘图标可退出。
                 <br />
-                Luna Desktop 0.1.0
+                Luna Desktop 0.2.0
               </p>
             </>
           )}
         </section>
       </main>
+      {page === 0 && side && (
+        <div className="resources">
+          <div className="library">
+            <h2>
+              <Files />
+              资源库
+              <button onClick={addFile} title="添加文件">
+                <Plus />
+              </button>
+            </h2>
+            <div className="row headings">
+              <span>名称</span>
+              <small>类型</small>
+            </div>
+            <div className="files">
+              {items
+                .filter((i) => !privateMode || i.pin || i.type === "应用")
+                .map((i) => {
+                  const Icon = icons[i.id] || FileText;
+                  return (
+                    <button
+                      key={i.id}
+                      className={
+                        "row " + (i.id === selected.id ? "chosen" : "")
+                      }
+                      onClick={() => pick(i.id)}
+                      onDoubleClick={() => run(i)}
+                    >
+                      <Icon className={"icon " + i.id} />
+                      <span>{i.name}</span>
+                      <small>{i.type}</small>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+          <div className="preview">
+            <h2>
+              <PanelRight />
+              快速预览
+              {(!privateMode || selected.pin || selected.type === "应用") && (
+                <button onClick={() => run(selected)}>
+                  {selected.type === "文件" ? "定位" : "打开"}
+                  <ChevronRight />
+                </button>
+              )}
+            </h2>
+            {privateMode && !selected.pin && selected.type !== "应用" ? (
+              <p>请选择资源</p>
+            ) : selected.type === "笔记" ? (
+              <article>
+                {selected.id === "help" && <div className="cover" />}
+                <Markdown
+                  components={{
+                    img: () => null,
+                    a: ({ children }) => <span>{children}</span>,
+                    h1: ({ children }) => <h3>{children}</h3>,
+                  }}
+                >
+                  {selected.body}
+                </Markdown>
+              </article>
+            ) : (
+              <div className="detail">
+                <Monitor />
+                <strong>{selected.name}</strong>
+                <button
+                  className="primary"
+                  onClick={() => put({ ...selected, pin: !selected.pin })}
+                >
+                  <Pin />
+                  {selected.pin ? "取消固定" : "固定项目"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {msg && <output>{msg}</output>}
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  popup ? <Palette /> : <App />,
+);
